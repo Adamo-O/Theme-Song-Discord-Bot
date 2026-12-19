@@ -164,8 +164,11 @@ max_cycle_title_chars = 70
 cooldown_voice_join = 60.0
 
 # Audio cache
+# On Railway this path is a persistent 5 GB volume (worker-volume), so the cache
+# survives redeploys. The cap is by size, not file count: files are the whole video's
+# audio (roughly 1 MB per minute), so one long video can outweigh dozens of short ones.
 CACHE_DIR = '/tmp/theme_cache'
-MAX_CACHE_FILES = 50
+MAX_CACHE_BYTES = 4 * 1024**3  # Headroom below the volume's 5 GB
 os.makedirs(CACHE_DIR, exist_ok=True)
 
 # Default user used for confirming bot login via DM
@@ -288,26 +291,36 @@ def get_video_id(query: str):
 		return match.group(1)
 	return None
 
-# Evict oldest files from cache when over the limit
-def _evict_cache():
+# Evict least recently used files until the cache fits in MAX_CACHE_BYTES.
+# keep is never evicted: it's the file that was just cached and is about to play.
+def _evict_cache(keep: str = None):
 	files = []
+	total = 0
 	for f in os.listdir(CACHE_DIR):
 		path = os.path.join(CACHE_DIR, f)
 		# Downloads run in parallel threads, so another eviction may remove a file
 		# between listing and stat/unlink
 		try:
 			if os.path.isfile(path):
-				files.append((os.path.getmtime(path), path))
+				st = os.stat(path)
+				files.append((st.st_mtime, st.st_size, path))
+				total += st.st_size
 		except FileNotFoundError:
 			pass
-	if len(files) > MAX_CACHE_FILES:
-		files.sort()
-		for _, path in files[:len(files) - MAX_CACHE_FILES]:
-			try:
-				os.unlink(path)
-				print(f'Evicted from cache: {path}', flush=True)
-			except FileNotFoundError:
-				pass
+	if total <= MAX_CACHE_BYTES:
+		return
+	files.sort()
+	for _, size, path in files:
+		if total <= MAX_CACHE_BYTES:
+			break
+		if path == keep:
+			continue
+		try:
+			os.unlink(path)
+			total -= size
+			print(f'Evicted from cache: {path} ({size} bytes)', flush=True)
+		except FileNotFoundError:
+			pass
 
 # Download audio from YouTube, using cache when available
 # Returns (info_dict, filepath)
@@ -363,8 +376,11 @@ def download_audio(query: str):
 					ext = os.path.splitext(filepath)[1]
 					cache_path = os.path.join(CACHE_DIR, f'{video_id}{ext}')
 					shutil.move(filepath, cache_path)
+					# Stamp it as just used: the move keeps the downloaded file's mtime,
+					# which isn't when it entered the cache, and eviction goes by mtime
+					os.utime(cache_path)
 					shutil.rmtree(tmp_dir, ignore_errors=True)
-					_evict_cache()
+					_evict_cache(keep=cache_path)
 					print(f'Cached: {cache_path} (client={label})', flush=True)
 					return (info, cache_path)
 
