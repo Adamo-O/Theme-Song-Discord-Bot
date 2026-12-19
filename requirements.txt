@@ -2,6 +2,11 @@ discord.py[voice]>=2.4.0
 dnspython==2.2.1
 pymongo==4.1.1
 PyNaCl>=1.5.0
-davey>=0.1.0
+# discord.py's DAVE (E2EE voice) support. Capped below 0.2: davey 0.2.0 (2026-11-02) made
+# process_commit/process_welcome require a follow-up prepare_transition/execute_transition
+# call that discord.py 2.7.1 never makes, so the session never becomes ready and every
+# voice packet goes out unencrypted. Discord clients drop those - the bot shows as
+# speaking but nobody hears anything (issue #6). Lift the cap once discord.py supports 0.2.
+davey>=0.1.0,<0.2
 requests==2.32.2
 curl_cffi==0.7.1
